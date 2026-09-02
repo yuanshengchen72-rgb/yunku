@@ -46,6 +46,9 @@ export const PAGE_TITLES: Record<PageKey, string> = {
   records: "铺货记录"
 };
 
+const LOW_PRICE_RECOMMENDATION_URL =
+  "https://air.1688.com/app/channel-fe/search/index.html?spm=a260k.home2025/2025.centralDoor.dyjdf.66333597VdgYAT#/result?topOfferIds=565970462132";
+
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
 
@@ -141,10 +144,9 @@ export function App() {
       <Sider width={184} className="sidebar" theme="light">
         <div className="mode-switch"><button className="active">铺货</button><button disabled title="下单功能不在当前版本范围">下单</button></div>
         <div className="nav-group-title"><ShoppingCartOutlined /><span>铺货</span><DownOutlined /></div>
-        {(Object.keys(PAGE_TITLES) as PageKey[]).map((key) => <button key={key} className={`nav-item ${page === key ? "active" : ""}`} onClick={() => navigate(key)}>{PAGE_TITLES[key]}</button>)}
+        {(Object.keys(PAGE_TITLES) as PageKey[]).map((key) => <button key={key} className={`nav-item ${page === key ? "active" : ""}`} onClick={() => { if (key === "recommend") { window.open(LOW_PRICE_RECOMMENDATION_URL, "_blank", "noopener,noreferrer"); return; } navigate(key); }}>{PAGE_TITLES[key]}</button>)}
         <div className="nav-divider" />
         <button className="sidebar-group" onClick={() => setStoreModalOpen(true)}><ShopOutlined /><span>店铺管理</span><DownOutlined /></button>
-        <button className="sidebar-group" onClick={() => setTutorialOpen(true)}><BookOutlined /><span>使用教程</span><span /></button>
       </Sider>
       <Content className="workspace">
         {!appState ? <section className="content-card state-card">正在加载电潮分销工作台…</section>
