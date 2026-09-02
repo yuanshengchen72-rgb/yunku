@@ -362,6 +362,28 @@ export async function buildApp(options: BuildAppOptions) {
     return { data: batch };
   });
 
+  app.post("/api/distribution/jobs/:jobId/retry", async (request, reply) => {
+    const session = requireSession(request);
+    if (!session) return reply.code(401).send({ code: "UNAUTHORIZED" });
+    const params = z.object({ jobId: z.string().uuid() }).parse(request.params);
+    const retry = await distributions.retryFailedJob(session.tenantId, params.jobId);
+    if (!retry) {
+      return reply.code(404).send({ code: "JOB_NOT_FOUND", message: "铺货任务不存在" });
+    }
+    if (!retry.retried) {
+      return reply.code(409).send({ code: "JOB_NOT_FAILED", message: "只有失败的铺货任务可以重试" });
+    }
+
+    if (options.config.nodeEnv === "test") {
+      const batch = await distributionExecutor.runBatch(session.tenantId, retry.batch.id);
+      return { data: batch ?? retry.batch };
+    }
+    void distributionExecutor.runBatch(session.tenantId, retry.batch.id).catch((error) => {
+      request.log.error({ err: error }, "distribution job retry failed");
+    });
+    return { data: retry.batch };
+  });
+
   app.post("/api/distribution/batches", async (request, reply) => {
     const session = requireSession(request);
     if (!session) return reply.code(401).send({ code: "UNAUTHORIZED" });

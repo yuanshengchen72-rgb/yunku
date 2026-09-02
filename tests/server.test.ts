@@ -230,6 +230,70 @@ describe("server API", () => {
     await app.close();
   });
 
+  it("retries one failed distribution job", async () => {
+    let publishAttempts = 0;
+    const app = await buildApp({
+      config: testConfig,
+      wechatConnector: {
+        validateCredentials: async () => ({ status: "NORMAL" }),
+        publishProduct: async () => {
+          publishAttempts += 1;
+          if (publishAttempts === 1) throw new Error("微信接口限流，请稍后重试");
+          return {
+            productId: "wx-retry-product",
+            status: "SUBMITTED",
+            statusMessage: "商品已重新提交（商品ID：wx-retry-product）"
+          };
+        }
+      }
+    });
+    const sessionResponse = await app.inject({
+      method: "POST",
+      url: "/api/dev/session",
+      payload: { alibabaUserId: "buyer-retry-api" }
+    });
+    const { token } = sessionResponse.json<{ token: string }>();
+    const headers = { authorization: `Bearer ${token}` };
+    await app.inject({
+      method: "POST",
+      url: "/api/1688/offers/import",
+      headers,
+      payload: { offerUrlOrId: "789870588118" }
+    });
+    const storeResponse = await app.inject({
+      method: "POST",
+      url: "/api/stores/wechat",
+      headers,
+      payload: { name: "重试店", appId: "wx1234567890", appSecret: "secret-value" }
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/distribution/batches",
+      headers,
+      payload: {
+        offerIds: ["789870588118"],
+        storeIds: [storeResponse.json().data.id],
+        strategy: "ORDERED_AVERAGED"
+      }
+    });
+    const failedJob = created.json().data.jobs[0];
+    expect(failedJob.status).toBe("FAILED");
+
+    const retried = await app.inject({
+      method: "POST",
+      url: `/api/distribution/jobs/${failedJob.id}/retry`,
+      headers
+    });
+
+    expect(retried.statusCode).toBe(200);
+    expect(retried.json().data).toMatchObject({
+      status: "SUCCESS",
+      jobs: [{ status: "SUBMITTED" }]
+    });
+    expect(publishAttempts).toBe(2);
+    await app.close();
+  });
+
   it("completes the 1688 OAuth callback and creates a cookie session", async () => {
     const authorizations = new EncryptedInMemoryAlibabaAuthorizationRepository(
       new TokenCipher(Buffer.alloc(32, 3))

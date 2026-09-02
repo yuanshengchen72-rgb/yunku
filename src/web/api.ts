@@ -155,3 +155,7 @@ export function listDistributionBatches(): Promise<DistributionBatch[]> {
 export function loadDistributionBatch(batchId: string): Promise<DistributionBatch> {
   return apiRequest(`/api/distribution/batches/${batchId}`);
 }
+
+export function retryDistributionJob(jobId: string): Promise<DistributionBatch> {
+  return apiRequest(`/api/distribution/jobs/${jobId}/retry`, { method: "POST" });
+}

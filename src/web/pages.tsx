@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { EyeOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { EyeOutlined, PlusOutlined, RedoOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import { Alert, Button, Checkbox, Empty, Image, Input, Modal, Radio, Select, Space, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import type {
@@ -12,9 +12,10 @@ import type {
   WechatStore
 } from "../shared/contracts";
 import logoUrl from "../../assets/ziying-distribution-icon-64-v2.png";
-import { createDistributionBatch, importOffers, loadDistributionBatch, searchOffers } from "./api";
+import { createDistributionBatch, importOffers, loadDistributionBatch, retryDistributionJob, searchOffers } from "./api";
 
 const { Text, Title } = Typography;
+const MAX_DISTRIBUTION_OFFERS = 20;
 
 const STRATEGIES: Array<{ value: DistributionStrategy; label: string }> = [
   { value: "ORDERED_AVERAGED", label: "顺序平均分配" },
@@ -142,6 +143,7 @@ export function RecommendPage({ offers, stores, onNeedStores, onRefresh, onOpenS
 
   async function distribute(offerIds = selected) {
     if (offerIds.length === 0) return messageApi.warning("请先选择商品");
+    if (offerIds.length > MAX_DISTRIBUTION_OFFERS) return messageApi.warning("单次最多铺货20个商品");
     if (stores.length === 0) { onNeedStores(); return; }
     setLoading(true);
     try {
@@ -153,6 +155,11 @@ export function RecommendPage({ offers, stores, onNeedStores, onRefresh, onOpenS
       await onCreated();
     } catch (error) { messageApi.error(errorMessage(error, "创建任务失败")); }
     finally { setLoading(false); }
+  }
+
+  function updateSelected(next: string[]) {
+    if (next.length > MAX_DISTRIBUTION_OFFERS) messageApi.warning("单次最多选择20个商品");
+    setSelected(next.slice(0, MAX_DISTRIBUTION_OFFERS));
   }
 
   return <div className="recommend-page">
@@ -167,21 +174,23 @@ export function RecommendPage({ offers, stores, onNeedStores, onRefresh, onOpenS
       </div>
       <button className="brand-banner" onClick={onOpenSearch}><b>1688官方搜货能力</b><span>01 关键词/图片找货</span><span>02 读取商品详情</span><span>03 选品铺货</span><span className="brand-link">进入完整搜货页 ›</span></button>
     </section>
-    <section className="content-card source-panel"><div className="source-panel-title"><Title level={3}>严选低价货源</Title><Button icon={<ReloadOutlined />} loading={loading} disabled={!query.trim()} onClick={() => void loadRecommendations()}>刷新</Button></div><div className="recommend-filter-row"><b>官方筛选</b>{([{ value: "", label: "全部货源" }, ...OFFICIAL_SEARCH_TAGS] as const).map((filter) => <button key={filter.value || "all"} className={tagFilter === filter.value ? "active" : ""} onClick={() => setTagFilter(filter.value)}>{filter.label}</button>)}</div><div className="sort-row" aria-label="货源排序">{([['comprehensive', '综合排序'], ['sales', '代发销量'], ['price', '代发价格']] as const).map(([value, label]) => <button key={value} className={sortBy === value ? "active" : ""} onClick={() => void loadRecommendations(value)}>{label}</button>)}</div>
-      {!searched ? <Empty className="source-empty" description="输入关键词后，从1688官方接口获取真实严选货源" /> : recommendations.length === 0 ? <Empty className="source-empty" description="1688接口没有返回匹配的严选货源" /> : <SearchOfferGrid offers={recommendations} selected={selected} onChange={setSelected} onDistributeOne={(offerId) => distribute([offerId])} />}
+    <section className="content-card source-panel"><div className="source-panel-title"><Title level={3}>严选低价货源</Title><Button icon={<ReloadOutlined />} loading={loading} disabled={!query.trim()} onClick={() => void loadRecommendations()}>刷新</Button></div><div className="recommend-filter-row"><b>官方筛选</b>{([{ value: "", label: "全部货源" }, ...KEYWORD_SEARCH_TAGS] as const).map((filter) => <button key={filter.value || "all"} className={tagFilter === filter.value ? "active" : ""} onClick={() => setTagFilter(filter.value)}>{filter.label}</button>)}</div><div className="sort-row" aria-label="货源排序">{([['comprehensive', '综合排序'], ['sales', '代发销量'], ['price', '代发价格']] as const).map(([value, label]) => <button key={value} className={sortBy === value ? "active" : ""} onClick={() => void loadRecommendations(value)}>{label}</button>)}</div>
+      {!searched ? <Empty className="source-empty" description="输入关键词后，从1688官方接口获取真实严选货源" /> : recommendations.length === 0 ? <Empty className="source-empty" description="1688接口没有返回匹配的严选货源" /> : <SearchOfferGrid offers={recommendations} selected={selected} onChange={updateSelected} onDistributeOne={(offerId) => distribute([offerId])} />}
     </section>
-    <div className="batch-footer"><Checkbox checked={recommendations.length > 0 && recommendations.every((offer) => selected.includes(offer.offerId))} onChange={(event) => setSelected(event.target.checked ? recommendations.map((offer) => offer.offerId) : [])}>全选</Checkbox><span>已选 <b>{selected.length}</b> 个商品</span><Button onClick={() => setSelected([])}>清空已选</Button><Button type="primary" loading={loading} disabled={selected.length === 0} onClick={() => distribute()}>批量铺货</Button></div>
+    <div className="batch-footer"><Checkbox checked={recommendations.length > 0 && recommendations.slice(0, MAX_DISTRIBUTION_OFFERS).every((offer) => selected.includes(offer.offerId))} onChange={(event) => updateSelected(event.target.checked ? recommendations.map((offer) => offer.offerId) : [])}>全选（最多20个）</Checkbox><span>已选 <b>{selected.length}</b> 个商品</span><Button onClick={() => setSelected([])}>清空已选</Button><Button type="primary" loading={loading} disabled={selected.length === 0} onClick={() => distribute()}>批量铺货</Button></div>
   </div>;
 }
 
 type SearchMode = "keyword" | "image" | "imageUrl" | "product" | "store";
 
-const OFFICIAL_SEARCH_TAGS = [
+const KEYWORD_SEARCH_TAGS = [
   { value: "YX_SCORE_LEVEL_1", label: "严选一级" },
   { value: "YX_SCORE_LEVEL_2", label: "严选二级" },
   { value: "fxBrandOffer", label: "品牌分销" },
   { value: "hasAIMaterials", label: "AI素材" }
 ] as const;
+
+const IMAGE_SEARCH_TAGS = KEYWORD_SEARCH_TAGS.slice(0, 2);
 
 interface SelectedImage {
   id: string;
@@ -219,11 +228,13 @@ export function SearchPage({ offers, stores, onNeedStores, onRefresh, onCreated 
     const min = yuanToCents(priceMin);
     const max = yuanToCents(priceMax);
     const quantity = Number(quantityBegin);
+    const allowedTags = new Set<string>((mode === "keyword" ? KEYWORD_SEARCH_TAGS : IMAGE_SEARCH_TAGS).map((item) => item.value));
+    const supportedTags = tagFilters.filter((tag) => allowedTags.has(tag));
     return {
-      ...(tagFilters.length ? { tags: tagFilters } : {}),
+      ...(supportedTags.length ? { tags: supportedTags } : {}),
       ...(min !== undefined ? { priceMinCents: min } : {}),
       ...(max !== undefined ? { priceMaxCents: max } : {}),
-      ...(Number.isInteger(quantity) && quantity > 0 ? { quantityBegin: quantity } : {}),
+      ...(mode === "keyword" && Number.isInteger(quantity) && quantity > 0 ? { quantityBegin: quantity } : {}),
       sortBy,
       sortOrder
     };
@@ -361,6 +372,7 @@ export function SearchPage({ offers, stores, onNeedStores, onRefresh, onCreated 
 
   async function distribute(offerIds = selected) {
     if (offerIds.length === 0) return messageApi.warning("请先选择商品");
+    if (offerIds.length > MAX_DISTRIBUTION_OFFERS) return messageApi.warning("单次最多铺货20个商品");
     if (stores.length === 0) { onNeedStores(); return; }
     setLoading(true);
     try {
@@ -373,6 +385,11 @@ export function SearchPage({ offers, stores, onNeedStores, onRefresh, onCreated 
     finally { setLoading(false); }
   }
 
+  function updateSelected(next: string[]) {
+    if (next.length > MAX_DISTRIBUTION_OFFERS) messageApi.warning("单次最多选择20个商品");
+    setSelected(next.slice(0, MAX_DISTRIBUTION_OFFERS));
+  }
+
   function changeMode(value: SearchMode) {
     setMode(value);
     setQuery("");
@@ -380,6 +397,8 @@ export function SearchPage({ offers, stores, onNeedStores, onRefresh, onCreated 
     setSearched(false);
     setResults([]);
     setSelected([]);
+    setTagFilters([]);
+    setQuantityBegin("");
     setPage(1);
   }
 
@@ -400,6 +419,7 @@ export function SearchPage({ offers, stores, onNeedStores, onRefresh, onCreated 
           ? "请输入1688商品链接或Offer ID"
           : "官方暂未开放任意店铺链接搜货";
   const filterable = mode === "keyword" || mode === "image" || mode === "imageUrl";
+  const searchTagOptions = mode === "keyword" ? KEYWORD_SEARCH_TAGS : IMAGE_SEARCH_TAGS;
 
   return <section className="content-card search-page">
     {contextHolder}<SourcingWordmark large />
@@ -408,8 +428,8 @@ export function SearchPage({ offers, stores, onNeedStores, onRefresh, onCreated 
     {mode === "image" && <div className={`image-upload-panel ${searched ? "searched" : ""}`}><div className="image-upload-list">{images.map((image) => <div className="image-upload-item" key={image.id}><img src={image.dataUrl} alt={image.name} /><button aria-label={`移除${image.name}`} onClick={() => setImages((current) => current.filter((item) => item.id !== image.id))}>×</button></div>)}<label className="image-upload-button"><PlusOutlined /><span>点击上传</span><input id="image-search-file-input" type="file" accept="image/jpeg,image/png" multiple onChange={(event) => { void chooseImages(event.currentTarget.files); event.currentTarget.value = ""; }} /></label></div><p>最多10张；单张不超过3MB；支持 jpg、jpeg、png。图片将通过1688官方图搜逐张查询并合并去重。</p></div>}
     {batchOpen && <div className="batch-search-panel"><Input.TextArea value={batchInput} onChange={(event) => setBatchInput(event.target.value)} placeholder={mode === "product" ? "批量粘贴商品链接或Offer ID，每行一条，最多20条" : mode === "imageUrl" ? "批量粘贴图片链接，每行一条，最多10条" : "批量粘贴关键词，每行一条，最多10条"} /><div className="batch-search-actions"><Button type="primary" loading={loading} onClick={batchSearch}>确定</Button><Button onClick={() => setBatchOpen(false)}>取消</Button></div></div>}
     {mode === "store" && <Alert className="capability-alert" type="info" showIcon title="1688公开方案暂未提供任意店铺链接搜货接口" description="晓风的店铺搜索可能来自私有能力或多接口组合。电潮保留入口等待正式获权，不会使用合作供应商列表冒充店铺商品。" />}
-    {filterable && searched && <div className="search-filter-panel"><div><b>官方筛选</b>{OFFICIAL_SEARCH_TAGS.map((filter) => <button key={filter.value} className={tagFilters.includes(filter.value) ? "active" : ""} onClick={() => setTagFilters((current) => current.includes(filter.value) ? current.filter((value) => value !== filter.value) : [...current, filter.value])}>{filter.label}</button>)}</div><div><b>价格区间</b><Input value={priceMin} type="number" min={0} placeholder="最低价/元" onChange={(event) => setPriceMin(event.target.value)} /><span>—</span><Input value={priceMax} type="number" min={0} placeholder="最高价/元" onChange={(event) => setPriceMax(event.target.value)} />{mode === "keyword" && <><b className="quantity-label">最小起批</b><Input value={quantityBegin} type="number" min={1} placeholder="件数" onChange={(event) => setQuantityBegin(event.target.value)} /></>}</div><div className="search-sort"><b>结果排序</b>{([['comprehensive', '综合排序'], ['sales', '代发销量'], ['price', '代发价格']] as const).map(([value, label]) => <button key={value} className={sortBy === value ? "active" : ""} onClick={() => changeSort(value)}>{label}{sortBy === value && value !== "comprehensive" ? (sortOrder === "asc" ? " ↑" : " ↓") : ""}</button>)}</div></div>}
-    {searched && <div className="search-results"><div className="search-result-title"><b>1688搜索结果</b><span>当前显示 {results.length} 条{resultTotal !== results.length ? ` · 接口共返回 ${resultTotal} 条记录` : ""}</span></div>{results.length ? <SearchOfferGrid offers={results} selected={selected} onChange={setSelected} onDistributeOne={(offerId) => distribute([offerId])} /> : <Empty description="1688接口未返回匹配商品" />}{mode === "keyword" && batchInput.trim() === "" && resultTotal > 20 && <div className="search-pagination"><Button disabled={page <= 1 || loading} onClick={() => void searchOrImport(page - 1)}>上一页</Button><span>第 {page} 页</span><Button disabled={page * 20 >= resultTotal || loading} onClick={() => void searchOrImport(page + 1)}>下一页</Button></div>}{selected.length > 0 && <Button type="primary" loading={loading} className="search-distribute" onClick={() => distribute()}>批量铺货（{selected.length}）</Button>}</div>}
+    {filterable && searched && <div className="search-filter-panel"><div><b>官方筛选</b>{searchTagOptions.map((filter) => <button key={filter.value} className={tagFilters.includes(filter.value) ? "active" : ""} onClick={() => setTagFilters((current) => current.includes(filter.value) ? current.filter((value) => value !== filter.value) : [...current, filter.value])}>{filter.label}</button>)}</div><div><b>价格区间</b><Input value={priceMin} type="number" min={0} placeholder="最低价/元" onChange={(event) => setPriceMin(event.target.value)} /><span>—</span><Input value={priceMax} type="number" min={0} placeholder="最高价/元" onChange={(event) => setPriceMax(event.target.value)} />{mode === "keyword" && <><b className="quantity-label">最小起批</b><Input value={quantityBegin} type="number" min={1} placeholder="件数" onChange={(event) => setQuantityBegin(event.target.value)} /></>}</div><div className="search-sort"><b>结果排序</b>{([['comprehensive', '综合排序'], ['sales', '代发销量'], ['price', '代发价格']] as const).map(([value, label]) => <button key={value} className={sortBy === value ? "active" : ""} onClick={() => changeSort(value)}>{label}{sortBy === value && value !== "comprehensive" ? (sortOrder === "asc" ? " ↑" : " ↓") : ""}</button>)}</div></div>}
+    {searched && <div className="search-results"><div className="search-result-title"><b>1688搜索结果</b><span>当前显示 {results.length} 条{resultTotal !== results.length ? ` · 接口共返回 ${resultTotal} 条记录` : ""} · 单次最多铺货20个</span></div>{results.length ? <SearchOfferGrid offers={results} selected={selected} onChange={updateSelected} onDistributeOne={(offerId) => distribute([offerId])} /> : <Empty description="1688接口未返回匹配商品" />}{mode === "keyword" && batchInput.trim() === "" && resultTotal > 20 && <div className="search-pagination"><Button disabled={page <= 1 || loading} onClick={() => void searchOrImport(page - 1)}>上一页</Button><span>第 {page} 页</span><Button disabled={page * 20 >= resultTotal || loading} onClick={() => void searchOrImport(page + 1)}>下一页</Button></div>}{selected.length > 0 && <Button type="primary" loading={loading} className="search-distribute" onClick={() => distribute()}>批量铺货（{selected.length}）</Button>}</div>}
   </section>;
 }
 
@@ -423,6 +443,8 @@ export function RecordsPage({ batches, stores, onRefresh, onGoDistribute }: { ba
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [previewRows, setPreviewRows] = useState<JobRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [retryingJobId, setRetryingJobId] = useState("");
+  const [messageApi, contextHolder] = message.useMessage();
 
   async function loadRows() {
     setLoading(true);
@@ -451,13 +473,27 @@ export function RecordsPage({ batches, stores, onRefresh, onGoDistribute }: { ba
     { title: "铺货失败原因", dataIndex: "statusMessage", render: (value, row) => row.status === "FAILED" ? <Text className="failure-reason" copyable>{value || "发布失败，未返回原因"}</Text> : <Text type="secondary">-</Text> },
     { title: "创建时间", dataIndex: "createdAt", width: 170, render: formatDateTime },
     { title: "完成时间", dataIndex: "updatedAt", width: 170, render: formatDateTime },
-    { title: "操作", width: 90, fixed: "right", render: (_, row) => <Button type="link" icon={<EyeOutlined />} onClick={() => setPreviewRows([row])}>详情</Button> }
+    { title: "操作", width: 180, fixed: "right", render: (_, row) => <Space size={0}><Button type="link" icon={<EyeOutlined />} onClick={() => setPreviewRows([row])}>详情</Button>{row.status === "FAILED" && <Button type="link" icon={<RedoOutlined />} loading={retryingJobId === row.id} onClick={() => void retryJob(row)}>重试</Button>}</Space> }
   ];
 
-  async function refresh() { setLoading(true); try { await onRefresh(); } finally { setLoading(false); } }
+  async function refresh() { setLoading(true); try { await onRefresh(); await loadRows(); } finally { setLoading(false); } }
+
+  async function retryJob(row: JobRow) {
+    setRetryingJobId(row.id);
+    try {
+      await retryDistributionJob(row.id);
+      await onRefresh();
+      await loadRows();
+      messageApi.success(`商品“${row.offerTitle}”已重新提交`);
+    } catch (error) {
+      messageApi.error(errorMessage(error, "铺货任务重试失败"));
+    } finally {
+      setRetryingJobId("");
+    }
+  }
 
   return <section className="content-card records-page">
-    <div className="card-heading"><Title level={2}>铺货记录</Title><Button icon={<ReloadOutlined />} loading={loading} onClick={refresh}>刷新</Button></div>
+    {contextHolder}<div className="card-heading"><Title level={2}>铺货记录</Title><Button icon={<ReloadOutlined />} loading={loading} onClick={refresh}>刷新</Button></div>
     <div className="record-filters"><Select allowClear value={draft.storeId || undefined} placeholder="全部店铺" options={stores.map((store) => ({ value: store.id, label: store.name }))} onChange={(value) => setDraft({ ...draft, storeId: value ?? "" })} /><label>商品名称<Input value={draft.title} placeholder="请输入" onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label><label>1688商品ID<Input value={draft.offerId} placeholder="请输入" onChange={(event) => setDraft({ ...draft, offerId: event.target.value })} /></label><label>微信商品ID<Input value={draft.productId} placeholder="请输入" onChange={(event) => setDraft({ ...draft, productId: event.target.value })} /></label><Select allowClear value={draft.status || undefined} placeholder="全部铺货状态" options={["QUEUED", "PROCESSING", "SUBMITTED", "REVIEWING", "LISTED", "FAILED"].map((value) => ({ value, label: statusLabel(value) }))} onChange={(value) => setDraft({ ...draft, status: value ?? "" })} /><label>创建时间<div className="date-range"><Input type="date" value={draft.from} onChange={(event) => setDraft({ ...draft, from: event.target.value })} /><span>—</span><Input type="date" value={draft.to} onChange={(event) => setDraft({ ...draft, to: event.target.value })} /></div></label><div className="filter-actions"><Button type="primary" icon={<SearchOutlined />} onClick={() => setFilters(draft)}>搜索</Button><Button icon={<ReloadOutlined />} onClick={() => { setDraft(emptyFilters); setFilters(emptyFilters); }}>重置</Button></div></div>
     <div className="records-toolbar"><Button type="link" onClick={onGoDistribute}>前往电潮铺货 ›</Button></div>
     <Table rowKey="id" loading={loading} dataSource={filteredRows} columns={columns} scroll={{ x: 1350 }} rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }} locale={{ emptyText: <Empty description="暂无数据" /> }} pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total) => `共 ${total} 条` }} />

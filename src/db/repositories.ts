@@ -412,6 +412,42 @@ class MySqlDistributionRepository implements DistributionRepository {
     return this.findBatch(tenantId, batchId);
   }
 
+  async retryFailedJob(tenantId: string, jobId: string): Promise<{
+    batch: DistributionBatch;
+    retried: boolean;
+  } | undefined> {
+    const [job] = await this.database.select().from(distributionJobs).where(and(
+      eq(distributionJobs.tenantId, tenantId),
+      eq(distributionJobs.id, jobId)
+    )).limit(1);
+    if (!job) return undefined;
+    const currentBatch = await this.findBatch(tenantId, job.batchId);
+    if (!currentBatch) return undefined;
+    if (job.status !== "FAILED") return { batch: currentBatch, retried: false };
+
+    const now = new Date();
+    await this.database.transaction(async (transaction) => {
+      await transaction.update(distributionJobs).set({
+        status: "QUEUED",
+        statusMessage: "已重新加入队列，等待执行",
+        updatedAt: now
+      }).where(and(
+        eq(distributionJobs.tenantId, tenantId),
+        eq(distributionJobs.id, jobId),
+        eq(distributionJobs.status, "FAILED")
+      ));
+      await transaction.update(distributionBatches).set({
+        status: "QUEUED",
+        updatedAt: now
+      }).where(and(
+        eq(distributionBatches.tenantId, tenantId),
+        eq(distributionBatches.id, job.batchId)
+      ));
+    });
+    const batch = await this.findBatch(tenantId, job.batchId);
+    return batch ? { batch, retried: true } : undefined;
+  }
+
   async listPending(limit = 20): Promise<Array<{ tenantId: string; batchId: string }>> {
     const rows = await this.database.select({
       tenantId: distributionBatches.tenantId,

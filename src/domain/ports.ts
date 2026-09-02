@@ -124,6 +124,10 @@ export interface DistributionRepository {
       statusMessage?: string;
     }>;
   }): Promise<DistributionBatch | undefined>;
+  retryFailedJob(tenantId: string, jobId: string): Promise<{
+    batch: DistributionBatch;
+    retried: boolean;
+  } | undefined>;
   listPending(limit?: number): Promise<Array<{ tenantId: string; batchId: string }>>;
 }
 
@@ -203,6 +207,25 @@ export class InMemoryDistributionRepository implements DistributionRepository {
     batch.status = input.status;
     batch.updatedAt = now;
     return batch;
+  }
+
+  async retryFailedJob(tenantId: string, jobId: string): Promise<{
+    batch: DistributionBatch;
+    retried: boolean;
+  } | undefined> {
+    const batch = this.records.get(tenantId)?.find((candidate) =>
+      candidate.jobs?.some((job) => job.id === jobId)
+    );
+    const job = batch?.jobs?.find((candidate) => candidate.id === jobId);
+    if (!batch || !job) return undefined;
+    if (job.status !== "FAILED") return { batch, retried: false };
+    const now = new Date().toISOString();
+    job.status = "QUEUED";
+    job.statusMessage = "已重新加入队列，等待执行";
+    job.updatedAt = now;
+    batch.status = "QUEUED";
+    batch.updatedAt = now;
+    return { batch, retried: true };
   }
 
   async listPending(limit = 20): Promise<Array<{ tenantId: string; batchId: string }>> {
