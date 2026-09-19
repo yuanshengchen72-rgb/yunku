@@ -50,6 +50,22 @@
 6. 设置 `ALIBABA_CONNECTOR_MODE=real`，启动后访问 `/api/auth/1688/start` 完成授权。
 7. 用已授权账号可访问的一件代发商品执行第一次导入，并对照原始返回确认字段映射。
 
+云商品库接入还需要生成一个独立的服务密钥，并在电潮分销与 Qihang 后端分别配置同一个值：
+
+```text
+# 电潮分销服务端
+CLOUD_LIBRARY_ORIGIN=http://127.0.0.1:18107
+CLOUD_LIBRARY_SERVICE_TOKEN=<随机服务密钥>
+
+# Qihang 服务端
+CLOUD_1688_ENABLED=true
+CLOUD_1688_MODE=broker
+CLOUD_1688_BROKER_BASE_URL=https://dianchao1688.com
+CLOUD_1688_SERVICE_TOKEN=<同一个随机服务密钥>
+```
+
+`CLOUD_LIBRARY_ORIGIN` 在本机验收时可以使用 `http://127.0.0.1:18107`；正式上线时必须改成云商品库自己的公网 HTTPS 地址。Qihang 不配置 `ALIBABA_APP_SECRET`，也不保存 1688 access token。
+
 本地生成加密密钥的示例：
 
 ```powershell
