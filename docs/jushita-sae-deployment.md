@@ -64,9 +64,13 @@ ALIBABA_CONNECTOR_MODE=real
 TOKEN_ENCRYPTION_KEY=<32字节随机值的Base64>
 MYSQL_URL=mysql://用户名:密码@RDS内网地址:3306/dianchao_distribution
 WEB_ORIGIN=https://dianchao1688.com
+CLOUD_LIBRARY_ORIGIN=http://127.0.0.1:18107
+CLOUD_LIBRARY_SERVICE_TOKEN=<与Qihang后端一致的随机服务密钥>
 ```
 
 `ALIBABA_APP_SECRET` 必须保存在应用所在命名空间的 SAE 保密字典（K8s Secret）中，并以“引用保密字典”方式注入。不要把 `ALIBABA_APP_SECRET`、`TOKEN_ENCRYPTION_KEY` 或数据库密码写入镜像、仓库、普通环境变量、构建日志或聊天。
+
+`CLOUD_LIBRARY_SERVICE_TOKEN` 也必须作为 SAE 密钥注入，并与 Qihang 后端的 `CLOUD_1688_SERVICE_TOKEN` 完全一致。它不是 1688 AppSecret，也不能复用 `TOKEN_ENCRYPTION_KEY`。本机验收时 `CLOUD_LIBRARY_ORIGIN` 可指向 `http://127.0.0.1:18107`；云商品库正式上线后改为其公网 HTTPS 地址。
 
 ## 5. 健康检查
 
