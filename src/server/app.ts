@@ -252,6 +252,45 @@ export async function buildApp(options: BuildAppOptions) {
     };
   });
 
+  app.post("/api/integrations/cloud-library/1688/authorization:consume", async (request, reply) => {
+    if (!options.config.cloudLibraryServiceToken) {
+      return reply.code(503).send({
+        code: "CLOUD_LIBRARY_NOT_CONFIGURED",
+        message: "云商品库中转服务尚未配置"
+      });
+    }
+    if (bearerToken(request) !== options.config.cloudLibraryServiceToken) {
+      return reply.code(401).send({ code: "BRIDGE_UNAUTHORIZED", message: "中转服务凭证无效" });
+    }
+    const tenantId = request.headers["x-cloud-library-tenant"];
+    const requestId = request.headers["x-cloud-library-request-id"];
+    if (typeof tenantId !== "string" || !tenantId.trim()) {
+      return reply.code(400).send({ code: "INVALID_CLOUD_LIBRARY_TENANT", message: "云库租户不能为空" });
+    }
+    if (typeof requestId !== "string" || !z.string().uuid().safeParse(requestId).success) {
+      return reply.code(400).send({ code: "INVALID_REQUEST_ID", message: "请求 ID 格式不正确" });
+    }
+    const body = z.object({ ticket: z.string().trim().min(32).max(256) }).safeParse(request.body);
+    if (!body.success) {
+      return reply.code(400).send({ code: "INVALID_CLOUD_LIBRARY_TICKET", message: "授权票据格式不正确" });
+    }
+    const ticket = cloudLibraryTickets.consume(body.data.ticket);
+    if (!ticket || ticket.tenantId !== tenantId.trim()) {
+      return reply.code(400).send({ code: "INVALID_CLOUD_LIBRARY_TICKET", message: "授权票据已过期或无效" });
+    }
+    const authorization = await authorizations.findByTenantId(tenantId.trim());
+    if (!authorization) return { status: "unauthorized" as const };
+    const expiresAt = authorization.accessTokenExpiresAt;
+    const status = expiresAt && expiresAt.getTime() <= Date.now()
+      ? "expired" as const
+      : "authorized" as const;
+    return {
+      status,
+      authorizedAccount: maskAlibabaAccount(authorization.alibabaUserId),
+      expiresAt: expiresAt?.toISOString()
+    };
+  });
+
   app.post("/api/integrations/cloud-library/1688/products:resolve", async (request, reply) => {
     if (!options.config.cloudLibraryServiceToken) {
       return reply.code(503).send({

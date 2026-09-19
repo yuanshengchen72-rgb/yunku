@@ -167,4 +167,68 @@ describe("cloud library 1688 authorization handoff", () => {
     expect(await authorizations.findByTenantId("tenant:b2b-cloud-user")).toBeUndefined();
     await app.close();
   });
+
+  it("consumes a cloud-library ticket only for its bound tenant", async () => {
+    const authorizations = new EncryptedInMemoryAlibabaAuthorizationRepository(
+      new TokenCipher(Buffer.alloc(32, 6))
+    );
+    await authorizations.upsert({
+      tenantId: "tenant:consume",
+      alibabaUserId: "account-9988",
+      accessToken: "secret-access-token",
+      refreshToken: "secret-refresh-token",
+      accessTokenExpiresAt: new Date(Date.now() + 60_000)
+    });
+    const tickets = new CloudLibraryTicketStore();
+    const ticket = tickets.issue({
+      tenantId: "tenant:consume",
+      userId: "user:consume",
+      returnTo: "/goods/goods_list"
+    });
+    const app = await buildApp({ config: testConfig, authorizations, cloudLibraryTickets: tickets });
+
+    const wrongTenant = await app.inject({
+      method: "POST",
+      url: "/api/integrations/cloud-library/1688/authorization:consume",
+      headers: {
+        authorization: "Bearer cloud-service-token",
+        "x-cloud-library-tenant": "tenant:other",
+        "x-cloud-library-request-id": "00000000-0000-4000-8000-000000000005"
+      },
+      payload: { ticket }
+    });
+    expect(wrongTenant.statusCode).toBe(400);
+
+    const replay = await app.inject({
+      method: "POST",
+      url: "/api/integrations/cloud-library/1688/authorization:consume",
+      headers: {
+        authorization: "Bearer cloud-service-token",
+        "x-cloud-library-tenant": "tenant:consume",
+        "x-cloud-library-request-id": "00000000-0000-4000-8000-000000000006"
+      },
+      payload: { ticket }
+    });
+    expect(replay.statusCode).toBe(400);
+
+    const freshTicket = tickets.issue({
+      tenantId: "tenant:consume",
+      userId: "user:consume",
+      returnTo: "/goods/goods_list"
+    });
+    const consumed = await app.inject({
+      method: "POST",
+      url: "/api/integrations/cloud-library/1688/authorization:consume",
+      headers: {
+        authorization: "Bearer cloud-service-token",
+        "x-cloud-library-tenant": "tenant:consume",
+        "x-cloud-library-request-id": "00000000-0000-4000-8000-000000000007"
+      },
+      payload: { ticket: freshTicket }
+    });
+    expect(consumed.statusCode).toBe(200);
+    expect(consumed.json()).toMatchObject({ status: "authorized" });
+    expect(consumed.body).not.toContain("secret-access-token");
+    await app.close();
+  });
 });
