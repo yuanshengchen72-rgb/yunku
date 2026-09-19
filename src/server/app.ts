@@ -40,6 +40,10 @@ import type { ServerConfig } from "./config.js";
 import { SESSION_COOKIE_NAME, SessionStore, type Session } from "./session-store.js";
 import { isSafeReturnTo, OAuthStateStore } from "./oauth-state-store.js";
 import { CloudLibraryTicketStore } from "./cloud-library-ticket-store.js";
+import {
+  CloudLibrary1688Service,
+  CloudLibraryBridgeError
+} from "../integrations/cloud-library-1688-service.js";
 import { createMySqlRuntimeRepositories } from "../db/repositories.js";
 import { LoginTicketStore } from "./login-ticket-store.js";
 import {
@@ -60,6 +64,7 @@ interface BuildAppOptions {
   oauthClient?: AlibabaOAuthClient;
   oauthStates?: OAuthStateStore;
   cloudLibraryTickets?: CloudLibraryTicketStore;
+  cloudLibraryService?: CloudLibrary1688Service;
   loginTickets?: LoginTicketStore;
 }
 
@@ -120,6 +125,7 @@ export async function buildApp(options: BuildAppOptions) {
     (options.config.connectorMode === "mock"
       ? new MockAlibaba1688Connector()
       : createRealConnector(options.config, oauthClient, authorizations));
+  const cloudLibraryService = options.cloudLibraryService ?? new CloudLibrary1688Service(connector);
   const importOffer = new ImportOfferService(connector, repository);
   const distributionExecutor = new DistributionExecutor(
     distributions,
@@ -244,6 +250,42 @@ export async function buildApp(options: BuildAppOptions) {
       authorizedAccount: maskAlibabaAccount(authorization.alibabaUserId),
       expiresAt: expiresAt?.toISOString()
     };
+  });
+
+  app.post("/api/integrations/cloud-library/1688/products:resolve", async (request, reply) => {
+    if (!options.config.cloudLibraryServiceToken) {
+      return reply.code(503).send({
+        code: "CLOUD_LIBRARY_NOT_CONFIGURED",
+        message: "云商品库中转服务尚未配置"
+      });
+    }
+    if (bearerToken(request) !== options.config.cloudLibraryServiceToken) {
+      return reply.code(401).send({ code: "BRIDGE_UNAUTHORIZED", message: "中转服务凭证无效" });
+    }
+    const tenantId = request.headers["x-cloud-library-tenant"];
+    const requestId = request.headers["x-cloud-library-request-id"];
+    if (typeof tenantId !== "string" || !tenantId.trim()) {
+      return reply.code(400).send({ code: "INVALID_CLOUD_LIBRARY_TENANT", message: "云库租户不能为空" });
+    }
+    if (typeof requestId !== "string" || !z.string().uuid().safeParse(requestId).success) {
+      return reply.code(400).send({ code: "INVALID_REQUEST_ID", message: "请求 ID 格式不正确" });
+    }
+    const authorization = await authorizations.findByTenantId(tenantId.trim());
+    if (!authorization) {
+      return reply.code(409).send({ code: "ALIBABA_AUTH_REQUIRED", message: "请先授权 1688 账号" });
+    }
+    try {
+      return await cloudLibraryService.resolve(tenantId.trim(), request.body);
+    } catch (error) {
+      if (error instanceof CloudLibraryBridgeError) {
+        return reply.code(error.httpStatus).send({ code: error.code, message: error.message });
+      }
+      if (error instanceof z.ZodError) {
+        return reply.code(422).send({ code: "INVALID_PRODUCT_REFERENCE", message: "商品 ID 或链接格式不正确" });
+      }
+      request.log.error({ requestId, tenantId: tenantId.trim() }, "cloud library product bridge failed");
+      return reply.code(502).send({ code: "UPSTREAM_PRODUCT_ERROR", message: "获取 1688 商品失败" });
+    }
   });
 
   app.get("/api/auth/1688/callback", async (request, reply) => {
