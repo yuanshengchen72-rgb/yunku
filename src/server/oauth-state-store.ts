@@ -3,6 +3,20 @@ import { randomUUID } from "node:crypto";
 interface OAuthState {
   returnTo: string;
   expiresAt: number;
+  cloudLibrary?: {
+    tenantId: string;
+    userId: string;
+  };
+}
+
+export interface CloudLibraryOAuthState {
+  returnTo: string;
+  tenantId: string;
+  userId: string;
+}
+
+export function isSafeReturnTo(value: string): boolean {
+  return value.startsWith("/") && !value.startsWith("//");
 }
 
 export class OAuthStateStore {
@@ -11,6 +25,22 @@ export class OAuthStateStore {
   issue(returnTo = "/", ttlMs = 10 * 60 * 1000): string {
     const state = `dc_${randomUUID()}`;
     this.states.set(state, { returnTo: this.safeReturnTo(returnTo), expiresAt: Date.now() + ttlMs });
+    return state;
+  }
+
+  issueCloudLibrary(
+    input: CloudLibraryOAuthState,
+    ttlMs = 10 * 60 * 1000
+  ): string {
+    const state = `cl_${randomUUID()}`;
+    this.states.set(state, {
+      returnTo: this.safeReturnTo(input.returnTo),
+      cloudLibrary: {
+        tenantId: input.tenantId,
+        userId: input.userId
+      },
+      expiresAt: Date.now() + ttlMs
+    });
     return state;
   }
 
@@ -25,7 +55,20 @@ export class OAuthStateStore {
     return state.startsWith("dc_");
   }
 
+  isCloudLibraryState(state: string): boolean {
+    return state.startsWith("cl_");
+  }
+
+  toCloudLibraryState(value: OAuthState): CloudLibraryOAuthState | undefined {
+    if (!value.cloudLibrary) return undefined;
+    return {
+      returnTo: value.returnTo,
+      tenantId: value.cloudLibrary.tenantId,
+      userId: value.cloudLibrary.userId
+    };
+  }
+
   private safeReturnTo(value: string): string {
-    return value.startsWith("/") && !value.startsWith("//") ? value : "/";
+    return isSafeReturnTo(value) ? value : "/";
   }
 }

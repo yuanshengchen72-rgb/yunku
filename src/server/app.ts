@@ -38,7 +38,8 @@ import { AlibabaOAuthClient } from "../connectors/alibaba1688/oauth.js";
 import type { Alibaba1688Connector } from "../connectors/alibaba1688/connector.js";
 import type { ServerConfig } from "./config.js";
 import { SESSION_COOKIE_NAME, SessionStore, type Session } from "./session-store.js";
-import { OAuthStateStore } from "./oauth-state-store.js";
+import { isSafeReturnTo, OAuthStateStore } from "./oauth-state-store.js";
+import { CloudLibraryTicketStore } from "./cloud-library-ticket-store.js";
 import { createMySqlRuntimeRepositories } from "../db/repositories.js";
 import { LoginTicketStore } from "./login-ticket-store.js";
 import {
@@ -58,6 +59,7 @@ interface BuildAppOptions {
   wechatConnector?: Pick<WechatShopConnector, "validateCredentials" | "publishProduct">;
   oauthClient?: AlibabaOAuthClient;
   oauthStates?: OAuthStateStore;
+  cloudLibraryTickets?: CloudLibraryTicketStore;
   loginTickets?: LoginTicketStore;
 }
 
@@ -67,12 +69,18 @@ function bearerToken(request: FastifyRequest): string | undefined {
   return value.slice("Bearer ".length).trim();
 }
 
+function maskAlibabaAccount(value: string): string {
+  if (value.length <= 4) return "****";
+  return `${value.slice(0, 2)}***${value.slice(-2)}`;
+}
+
 export async function buildApp(options: BuildAppOptions) {
   if (!options.connector && options.config.connectorMode === "real") {
     validateRealConnectorConfig(options.config);
   }
   const app = Fastify({ logger: options.config.nodeEnv !== "test" });
   const oauthStates = options.oauthStates ?? new OAuthStateStore();
+  const cloudLibraryTickets = options.cloudLibraryTickets ?? new CloudLibraryTicketStore();
   const loginTickets = options.loginTickets ?? new LoginTicketStore();
   const tokenCipher = options.config.tokenEncryptionKey
     ? TokenCipher.fromBase64(options.config.tokenEncryptionKey)
@@ -173,6 +181,71 @@ export async function buildApp(options: BuildAppOptions) {
     return reply.redirect(oauthClient.buildAuthorizeUrl(state));
   });
 
+  app.get("/api/integrations/cloud-library/1688/authorize", async (request, reply) => {
+    if (!oauthClient) {
+      return reply.code(503).send({ code: "ALIBABA_NOT_CONFIGURED", message: "1688密钥尚未配置" });
+    }
+    if (!options.config.cloudLibraryServiceToken) {
+      return reply.code(503).send({
+        code: "CLOUD_LIBRARY_NOT_CONFIGURED",
+        message: "云商品库中转服务尚未配置"
+      });
+    }
+    if (bearerToken(request) !== options.config.cloudLibraryServiceToken) {
+      return reply.code(401).send({ code: "BRIDGE_UNAUTHORIZED", message: "中转服务凭证无效" });
+    }
+    const tenantId = request.headers["x-cloud-library-tenant"];
+    const userId = request.headers["x-cloud-library-user"];
+    const requestId = request.headers["x-cloud-library-request-id"];
+    if (typeof tenantId !== "string" || !tenantId.trim() || typeof userId !== "string" || !userId.trim()) {
+      return reply.code(400).send({ code: "INVALID_CLOUD_LIBRARY_BINDING", message: "云库租户和用户不能为空" });
+    }
+    if (typeof requestId !== "string" || !z.string().uuid().safeParse(requestId).success) {
+      return reply.code(400).send({ code: "INVALID_REQUEST_ID", message: "请求 ID 格式不正确" });
+    }
+    const query = z.object({ returnTo: z.string().default("/goods/goods_list") }).parse(request.query);
+    if (!isSafeReturnTo(query.returnTo)) {
+      return reply.code(400).send({ code: "INVALID_RETURN_TO", message: "回跳地址必须是站内相对路径" });
+    }
+    const state = oauthStates.issueCloudLibrary({
+      tenantId: tenantId.trim(),
+      userId: userId.trim(),
+      returnTo: query.returnTo
+    });
+    return { url: oauthClient.buildAuthorizeUrl(state) };
+  });
+
+  app.get("/api/integrations/cloud-library/1688/authorization", async (request, reply) => {
+    if (!options.config.cloudLibraryServiceToken) {
+      return reply.code(503).send({
+        code: "CLOUD_LIBRARY_NOT_CONFIGURED",
+        message: "云商品库中转服务尚未配置"
+      });
+    }
+    if (bearerToken(request) !== options.config.cloudLibraryServiceToken) {
+      return reply.code(401).send({ code: "BRIDGE_UNAUTHORIZED", message: "中转服务凭证无效" });
+    }
+    const tenantId = request.headers["x-cloud-library-tenant"];
+    const requestId = request.headers["x-cloud-library-request-id"];
+    if (typeof tenantId !== "string" || !tenantId.trim()) {
+      return reply.code(400).send({ code: "INVALID_CLOUD_LIBRARY_TENANT", message: "云库租户不能为空" });
+    }
+    if (typeof requestId !== "string" || !z.string().uuid().safeParse(requestId).success) {
+      return reply.code(400).send({ code: "INVALID_REQUEST_ID", message: "请求 ID 格式不正确" });
+    }
+    const authorization = await authorizations.findByTenantId(tenantId.trim());
+    if (!authorization) return { status: "unauthorized" as const };
+    const expiresAt = authorization.accessTokenExpiresAt;
+    const status = expiresAt && expiresAt.getTime() <= Date.now()
+      ? "expired" as const
+      : "authorized" as const;
+    return {
+      status,
+      authorizedAccount: maskAlibabaAccount(authorization.alibabaUserId),
+      expiresAt: expiresAt?.toISOString()
+    };
+  });
+
   app.get("/api/auth/1688/callback", async (request, reply) => {
     if (!oauthClient) {
       return reply.code(503).send({ code: "ALIBABA_NOT_CONFIGURED", message: "1688密钥尚未配置" });
@@ -189,19 +262,41 @@ export async function buildApp(options: BuildAppOptions) {
         message: query.error_description ?? "1688授权未完成"
       });
     }
+    if (!query.state) {
+      return reply.code(400).send({ code: "INVALID_OAUTH_STATE", message: "授权请求缺少状态，请重新连接" });
+    }
 
     let returnTo = "/";
-    if (query.state && oauthStates.isDianchaoState(query.state)) {
+    let cloudLibraryState: ReturnType<OAuthStateStore["toCloudLibraryState"]>;
+    if (query.state) {
+      if (!oauthStates.isDianchaoState(query.state) && !oauthStates.isCloudLibraryState(query.state)) {
+        return reply.code(400).send({ code: "INVALID_OAUTH_STATE", message: "授权请求无效，请重新连接" });
+      }
       const state = oauthStates.consume(query.state);
       if (!state) {
         return reply.code(400).send({ code: "INVALID_OAUTH_STATE", message: "授权请求已过期，请重新连接" });
       }
       returnTo = state.returnTo;
+      cloudLibraryState = oauthStates.isCloudLibraryState(query.state)
+        ? oauthStates.toCloudLibraryState(state)
+        : undefined;
     }
 
     try {
       const authorization = await oauthClient.exchangeAuthorizationCode(query.code);
-      await authorizations.upsert(authorization);
+      const storedAuthorization = cloudLibraryState
+        ? { ...authorization, tenantId: cloudLibraryState.tenantId }
+        : authorization;
+      await authorizations.upsert(storedAuthorization);
+      if (cloudLibraryState) {
+        const ticket = cloudLibraryTickets.issue(cloudLibraryState);
+        const redirectUrl = new URL(
+          cloudLibraryState.returnTo,
+          options.config.cloudLibraryOrigin ?? options.config.webOrigin
+        );
+        redirectUrl.searchParams.set("cloud_ticket", ticket);
+        return reply.redirect(redirectUrl.toString());
+      }
       const token = sessions.create({
         tenantId: authorization.tenantId,
         alibabaUserId: authorization.alibabaUserId

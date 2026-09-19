@@ -4,6 +4,8 @@ const configSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(3000),
   WEB_ORIGIN: z.string().default("http://localhost:5173"),
+  CLOUD_LIBRARY_ORIGIN: z.url().default("http://localhost:18107"),
+  CLOUD_LIBRARY_SERVICE_TOKEN: z.string().trim().min(1).optional(),
   ALIBABA_APP_KEY: z.string().default("3255489"),
   ALIBABA_APP_SECRET: z.string().optional(),
   ALIBABA_CALLBACK_URL: z.url().default("http://localhost:3000/api/auth/1688/callback"),
@@ -18,6 +20,8 @@ export interface ServerConfig {
   nodeEnv: "development" | "test" | "production";
   port: number;
   webOrigin: string;
+  cloudLibraryOrigin?: string;
+  cloudLibraryServiceToken?: string | undefined;
   alibabaAppKey: string;
   alibabaAppSecret?: string | undefined;
   alibabaCallbackUrl: string;
@@ -35,6 +39,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     nodeEnv: parsed.NODE_ENV,
     port: parsed.PORT,
     webOrigin: parsed.WEB_ORIGIN,
+    cloudLibraryOrigin: parsed.CLOUD_LIBRARY_ORIGIN,
+    cloudLibraryServiceToken: parsed.CLOUD_LIBRARY_SERVICE_TOKEN,
     alibabaAppKey: parsed.ALIBABA_APP_KEY,
     alibabaAppSecret: parsed.ALIBABA_APP_SECRET,
     alibabaCallbackUrl: parsed.ALIBABA_CALLBACK_URL,
