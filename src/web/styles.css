@@ -51,6 +51,22 @@ button, input, textarea { font-family: inherit; }
 .support-button:hover { color: #fff !important; border-color: #4096ff !important; background: #4096ff !important; }
 .plan-box { display: grid; justify-items: center; line-height: 1.1; }
 .plan-box .ant-tag { margin: 0 0 3px; }.plan-box small { color: #8894a5; }
+.service-notice {
+  min-height: 42px;
+  padding: 8px 26px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  color: #586678;
+  background: #fffdf5;
+  border-bottom: 1px solid #f1e5bd;
+  font-size: 13px;
+}
+.service-notice-main { flex: 1 1 520px; }
+.service-notice a, .service-notice button { color: #1677ff; text-decoration: none; }
+.service-notice a:hover, .service-notice button:hover { color: #0958d9; text-decoration: underline; }
+.service-notice button { padding: 0; border: 0; background: transparent; cursor: pointer; font: inherit; }
 .header-account { display: flex; align-items: center; gap: 10px; font-size: 15px; }
 .service-icon { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; color: white; background: #12b5ea; }
 .account-avatar { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; color: white; background: #b9bec4; }

@@ -49,6 +49,10 @@ export const PAGE_TITLES: Record<PageKey, string> = {
 const LOW_PRICE_RECOMMENDATION_URL =
   "https://air.1688.com/app/channel-fe/search/index.html?spm=a260k.home2025/2025.centralDoor.dyjdf.66333597VdgYAT#/result?topOfferIds=565970462132";
 
+const SERVICE_MARKET_URL = "https://fuwu.1688.com/";
+const WANGWANG_URL =
+  "https://amos.alicdn.com/getcid.aw?v=2&uid=%E6%81%92%E5%B1%95%E7%94%B5%E5%AD%90%E7%BD%91%E7%BB%9C%E7%A7%91%E6%8A%80&site=cntaobao&s=2";
+
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
 
@@ -137,9 +141,16 @@ export function App() {
       <div className="header-actions">
         <Button className="support-button" icon={<CustomerServiceFilled />} onClick={() => setSupportOpen(true)}>联系客服</Button>
         <Button type="text" icon={<BookOutlined />} onClick={() => setTutorialOpen(true)}>查看教程</Button>
-        <div className="plan-box"><Tag>免费版</Tag><small>首版永久免费</small></div>
+        <div className="plan-box"><Tag color="green">永久免费</Tag><small>当前版本无需续费</small></div>
       </div>
     </Header>
+    <section className="service-notice" aria-label="服务与帮助入口">
+      <span className="service-notice-main"><b>续费提醒：</b>当前为永久免费版，无需续费；如后续版本或服务规则调整，请从服务市场入口查看最新说明。</span>
+      <a href={SERVICE_MARKET_URL} target="_blank" rel="noreferrer">续费/升级入口</a>
+      <a href={WANGWANG_URL} target="_blank" rel="noreferrer">客服旺旺</a>
+      <button type="button" onClick={() => setTutorialOpen(true)}>使用教程</button>
+      <a href={SERVICE_MARKET_URL} target="_blank" rel="noreferrer">返回服务市场查看更多工具</a>
+    </section>
     <Layout className="main-layout">
       <Sider width={184} className="sidebar" theme="light">
         <div className="mode-switch"><button className="active">铺货</button><button disabled title="下单功能不在当前版本范围">下单</button></div>
@@ -164,6 +175,7 @@ export function App() {
     <TutorialModal open={tutorialOpen} onClose={() => setTutorialOpen(false)} />
     <Modal title="联系电潮分销客服" open={supportOpen} onCancel={() => setSupportOpen(false)} footer={<Button type="primary" onClick={() => setSupportOpen(false)}>知道了</Button>}>
       <p>请在1688服务市场的已购服务订单中点击“联系服务商”，并附上铺货记录编号与完整错误说明。</p>
+      <p><a href={WANGWANG_URL} target="_blank" rel="noreferrer">通过客服旺旺联系：恒展电子网络科技</a></p>
       <Alert type="info" showIcon title="请勿发送微信 AppSecret、1688 Token 或数据库密码。" />
     </Modal>
   </Layout>;
@@ -189,6 +201,7 @@ function BindStoreModal({ open, loading, onCancel, onSubmit }: { open: boolean; 
 function TutorialModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   return <Modal title="电潮分销使用教程" open={open} onCancel={onClose} footer={<Button type="primary" onClick={onClose}>知道了</Button>} width={760}>
     <ol className="tutorial-list"><li><b>绑定店铺</b><span>填写微信小店自研 AppID 和 AppSecret，并配置出口IP白名单。</span></li><li><b>复制商品</b><span>粘贴1至20条1688商品链接或Offer ID，选择分配方式和目标店铺。</span></li><li><b>预览铺货</b><span>确认商品、采购价、库存快照和目标店铺后提交任务。</span></li><li><b>查看结果</b><span>在铺货记录中筛选任务，完整失败原因可复制给客服。</span></li></ol>
+    <p><a href={SERVICE_MARKET_URL} target="_blank" rel="noreferrer">返回1688服务市场查看更多工具</a></p>
     <Alert type="warning" showIcon title="AppSecret、AccessToken 不得发送给任何人；库存仅为导入快照，发布后不会自动同步。" />
   </Modal>;
 }
